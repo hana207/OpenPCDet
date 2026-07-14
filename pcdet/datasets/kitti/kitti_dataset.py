@@ -1,5 +1,6 @@
 import copy
 import pickle
+from pathlib import Path
 
 import numpy as np
 from skimage import io
@@ -61,9 +62,14 @@ class KittiDataset(DatasetTemplate):
         self.sample_id_list = [x.strip() for x in open(split_dir).readlines()] if split_dir.exists() else None
 
     def get_lidar(self, idx):
-        lidar_file = self.root_split_path / 'velodyne' / ('%s.bin' % idx)
+        lidar_dir = self.dataset_cfg.get('LIDAR_DIR', 'velodyne')
+        point_dim = self.dataset_cfg.get('LIDAR_POINT_DIM', 4)
+        lidar_file = self.root_split_path / lidar_dir / ('%s.bin' % idx)
         assert lidar_file.exists()
-        return np.fromfile(str(lidar_file), dtype=np.float32).reshape(-1, 4)
+        points = np.fromfile(str(lidar_file), dtype=np.float32)
+        assert points.size % point_dim == 0, \
+            'Invalid lidar point dim %s for file %s with %s float32 values' % (point_dim, lidar_file, points.size)
+        return points.reshape(-1, point_dim)
 
     def get_image(self, idx):
         """
@@ -153,7 +159,7 @@ class KittiDataset(DatasetTemplate):
         def process_single_scene(sample_idx):
             print('%s sample_idx: %s' % (self.split, sample_idx))
             info = {}
-            pc_info = {'num_features': 4, 'lidar_idx': sample_idx}
+            pc_info = {'num_features': self.dataset_cfg.get('LIDAR_POINT_DIM', 4), 'lidar_idx': sample_idx}
             info['point_cloud'] = pc_info
 
             image_info = {'image_idx': sample_idx, 'image_shape': self.get_image_shape(sample_idx)}
@@ -224,8 +230,10 @@ class KittiDataset(DatasetTemplate):
     def create_groundtruth_database(self, info_path=None, used_classes=None, split='train'):
         import torch
 
-        database_save_path = Path(self.root_path) / ('gt_database' if split == 'train' else ('gt_database_%s' % split))
-        db_info_save_path = Path(self.root_path) / ('kitti_dbinfos_%s.pkl' % split)
+        default_database_dir = 'gt_database' if split == 'train' else ('gt_database_%s' % split)
+        default_db_info_name = 'kitti_dbinfos_%s.pkl' % split
+        database_save_path = Path(self.root_path) / self.dataset_cfg.get('GT_DATABASE_DIR', default_database_dir)
+        db_info_save_path = Path(self.root_path) / self.dataset_cfg.get('DB_INFO_SAVE_PATH', default_db_info_name)
 
         database_save_path.mkdir(parents=True, exist_ok=True)
         all_db_infos = {}
@@ -432,10 +440,11 @@ def create_kitti_infos(dataset_cfg, class_names, data_path, save_path, workers=4
     dataset = KittiDataset(dataset_cfg=dataset_cfg, class_names=class_names, root_path=data_path, training=False)
     train_split, val_split = 'train', 'val'
 
-    train_filename = save_path / ('kitti_infos_%s.pkl' % train_split)
-    val_filename = save_path / ('kitti_infos_%s.pkl' % val_split)
-    trainval_filename = save_path / 'kitti_infos_trainval.pkl'
-    test_filename = save_path / 'kitti_infos_test.pkl'
+    info_save_paths = dataset_cfg.get('INFO_SAVE_PATH', {})
+    train_filename = save_path / info_save_paths.get(train_split, ('kitti_infos_%s.pkl' % train_split))
+    val_filename = save_path / info_save_paths.get(val_split, ('kitti_infos_%s.pkl' % val_split))
+    trainval_filename = save_path / info_save_paths.get('trainval', 'kitti_infos_trainval.pkl')
+    test_filename = save_path / info_save_paths.get('test', 'kitti_infos_test.pkl')
 
     print('---------------Start to generate data infos---------------')
 
@@ -455,11 +464,12 @@ def create_kitti_infos(dataset_cfg, class_names, data_path, save_path, workers=4
         pickle.dump(kitti_infos_train + kitti_infos_val, f)
     print('Kitti info trainval file is saved to %s' % trainval_filename)
 
-    dataset.set_split('test')
-    kitti_infos_test = dataset.get_infos(num_workers=workers, has_label=False, count_inside_pts=False)
-    with open(test_filename, 'wb') as f:
-        pickle.dump(kitti_infos_test, f)
-    print('Kitti info test file is saved to %s' % test_filename)
+    if not dataset_cfg.get('SKIP_TEST_INFO', False):
+        dataset.set_split('test')
+        kitti_infos_test = dataset.get_infos(num_workers=workers, has_label=False, count_inside_pts=False)
+        with open(test_filename, 'wb') as f:
+            pickle.dump(kitti_infos_test, f)
+        print('Kitti info test file is saved to %s' % test_filename)
 
     print('---------------Start create groundtruth database for data augmentation---------------')
     dataset.set_split(train_split)

@@ -15,3 +15,24 @@ venv/
 *.bin
 output
 version.py
+
+# HZW experiment artifacts
+data/kitti/training/image_2/
+data/kitti/training/velodyne/
+data/kitti/training/velodyne_painted_lite/
+data/kitti/training/label_2/
+data/kitti/training/calib/
+data/kitti/testing/
+data/kitti/gt_database*/
+data/kitti/*.pkl
+output/
+pretrained/
+logs_hzw/*.txt
+logs_hzw/*.pid
+logs_hzw/*.out
+logs_hzw/*.flag
+*.pt
+*.ckpt
+*.npy
+*.npz
+*.log
